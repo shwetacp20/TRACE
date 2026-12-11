@@ -157,3 +157,29 @@ def test_pipeline_repairs_the_injected_fault_end_to_end() -> None:
     record = json.loads(eval_path.read_text(encoding="utf-8"))
     assert record["verified"]["summary"]["field_mismatches"] == 0
     assert record["baseline"]["verdict"] == "Fail"
+
+
+def test_verification_report_json_and_html() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    resp_json = client.get("/api/runs/pytest_pipeline/report?format=json")
+    assert resp_json.status_code == 200
+    data = resp_json.json()
+    assert data["run_id"] == "pytest_pipeline"
+    assert len(data["source"]["cobol_sha256"]) == 64
+    assert len(data["source"]["input_sha256"]) == 64
+    assert data["records_tested"] == 34
+    assert len(data["verdicts"]) == 7
+    assert any(c["function"] == "calculate_late_penalty" for c in data["untested_caveats"])
+    assert data["mismatches"] and any(m["repaired"] for m in data["mismatches"])
+
+    resp_html = client.get("/api/runs/pytest_pipeline/report?format=html")
+    assert resp_html.status_code == 200
+    body = resp_html.text
+    assert "TRACE Verification Report" in body
+    assert "pytest_pipeline" in body
+    assert "calculate_late_penalty" in body
+    assert "http://" not in body and "https://" not in body

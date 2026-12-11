@@ -74,7 +74,15 @@ class RunStore:
         path = directory / "run.json"
         temporary = directory / "run.json.tmp"
         temporary.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(path)
+        for attempt in range(4):
+            try:
+                temporary.replace(path)
+                break
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                import time
+                time.sleep(0.05)
 
     def list(self, limit: int = 20) -> list[dict]:
         with self._lock:

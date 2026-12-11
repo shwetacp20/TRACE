@@ -126,11 +126,12 @@ class CobolRuntime:
         env = dict(os.environ)
         base = cobc.parent.parent
         env["PATH"] = str(cobc.parent) + os.pathsep + env.get("PATH", "")
-        env["COB_CONFIG_DIR"] = str(base / "config")
-        env["COB_COPY_DIR"] = str(base / "copy")
-        env["COB_CFLAGS"] = f'-I"{base / "include"}"'
-        env["COB_LDFLAGS"] = f'-L"{base / "lib"}"'
-        env["COB_LIBRARY_PATH"] = str(base / "extras")
+        if GNUCOBOL_WIN in cobc.parents:  # only the bundled portable layout needs these
+            env["COB_CONFIG_DIR"] = str(base / "config")
+            env["COB_COPY_DIR"] = str(base / "copy")
+            env["COB_CFLAGS"] = f'-I"{base / "include"}"'
+            env["COB_LDFLAGS"] = f'-L"{base / "lib"}"'
+            env["COB_LIBRARY_PATH"] = str(base / "extras")
         env["COB_TERM"] = "dumb"
         return env
 
@@ -157,7 +158,11 @@ class CobolRuntime:
                 "compile_stdout": compile_result.stdout[-4000:],
                 "compile_stderr": compile_result.stderr[-4000:],
                 "stdout": "",
-                "stderr": "GnuCOBOL compilation failed",
+                "stderr": (
+                    "GnuCOBOL compilation failed:\n"
+                    + compile_result.stderr[-2000:]
+                    + compile_result.stdout[-2000:]
+                ),
                 "duration_ms": round((time.perf_counter() - started) * 1000),
                 "output_text": "",
             }

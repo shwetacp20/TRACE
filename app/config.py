@@ -43,7 +43,7 @@ def env_bool(name: str, default: bool) -> bool:
 
 
 class Settings:
-    gemini_model: str = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    gemini_model: str = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     gemini_api_key: str = os.environ.get("GEMINI_API_KEY", "").strip()
     gemini_max_retries: int = int(os.environ.get("GEMINI_MAX_RETRIES", "4"))
     gemini_backoff_base: float = float(os.environ.get("GEMINI_BACKOFF_BASE", "1.0"))

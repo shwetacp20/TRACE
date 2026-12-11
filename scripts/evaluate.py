@@ -1,11 +1,11 @@
 """Reproducible one-command evaluation: generic baseline vs verified pipeline.
 
 Usage:
-    python scripts/evaluate.py [--no-injection]
+    python scripts/evaluate.py [--no-injection] [--keep]
 
-Writes eval/runs.jsonl and prints a comparison. The script uses the same
-pipeline as the web UI and records COBOL/input hashes, runtime mode, prompts
-and repair attempts in runs/<id>/.
+Writes eval/runs.jsonl and prints a comparison table across all samples.
+The script uses the same pipeline as the web UI and records COBOL/input hashes,
+runtime mode, prompts, and repair attempts in runs/<id>/.
 """
 
 from __future__ import annotations
@@ -27,55 +27,83 @@ from app.pipeline import run_pipeline  # noqa: E402
 from app.store import store  # noqa: E402
 
 
+SAMPLES = [
+    ("interest_tax", "interest_tax.cob", "sample_input.dat"),
+    ("payroll", "payroll.cob", "payroll_input.dat"),
+    ("loan_schedule", "loan_schedule.cob", "loan_schedule_input.dat"),
+]
+
+
+def _evaluate_sample(name: str, cobol_file: str, input_file: str, inject_mismatch: bool) -> dict:
+    run_id = f"eval_{name}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:5]}"
+    state = store.create(
+        run_id,
+        (SAMPLE_DIR / cobol_file).read_bytes(),
+        (SAMPLE_DIR / input_file).read_bytes(),
+        cobol_file,
+        input_file,
+    )
+    state["config"]["inject_mismatch"] = inject_mismatch
+    store.save(state)
+    run_pipeline(run_id)
+    final = store.get(run_id)
+    if not final:
+        return {"name": name, "run_id": run_id, "status": "error", "error": "run vanished"}
+    return {"name": name, "run_id": run_id, "state": final, "status": final["status"], "error": final.get("error")}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-injection", action="store_true", help="Skip the explicit banker's-rounding fault injection.")
     parser.add_argument("--keep", action="store_true", help="Keep the generated run directory.")
     args = parser.parse_args()
 
-    run_id = f"eval_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:5]}"
-    state = store.create(
-        run_id,
-        (SAMPLE_DIR / "interest_tax.cob").read_bytes(),
-        (SAMPLE_DIR / "sample_input.dat").read_bytes(),
-        "interest_tax.cob",
-        "sample_input.dat",
-    )
-    state["config"]["inject_mismatch"] = not args.no_injection
-    store.save(state)
-    print(f"run: {run_id}")
     print(f"model: {settings.gemini_model} ({'live' if settings.gemini_live else 'offline fixture cache'})")
-    run_pipeline(run_id)
-    final = store.get(run_id)
-    if not final:
-        print("run vanished", file=sys.stderr)
-        return 2
-    if final["status"] != "complete":
-        print(f"FAILED: {final.get('error')}", file=sys.stderr)
-        return 1
+    results = [
+        _evaluate_sample(name, cobol_file, input_file, not args.no_injection)
+        for name, cobol_file, input_file in SAMPLES
+    ]
 
-    baseline = final.get("baseline") or {}
-    verified = final["comparison"]["summary"]
-    print("\n=== baseline prompt ===")
-    if baseline.get("summary"):
-        print(f"records matched : {baseline['summary']['records_matched']}/{baseline['summary']['records_compared']}")
-        print(f"field pass rate : {baseline['summary']['field_pass_rate']}%")
-        print(f"verdict         : {baseline['verdict']}")
-    else:
-        print(baseline.get("error", "unavailable"))
-    print("\n=== verified pipeline ===")
-    print(f"records matched : {verified['records_matched']}/{verified['records_compared']}")
-    print(f"field pass rate : {verified['field_pass_rate']}%")
-    print(f"repair cycles   : {final['overall']['repair_cycles']}")
-    print(f"runtime         : {final['runtime'].get('label')}")
-    print(f"functions       : {final['overall']['verified']} verified, {final['overall']['failed']} failed, {final['overall']['untested']} untested")
-    for item in final["verdicts"]:
-        print(f"  - {item['name']:<28} {item['verdict']}")
-    print(f"\nartifacts: {store.directory(run_id)}")
+    print("\n=== evaluation summary (baseline vs verified) ===")
+    header = (
+        f"{'sample':<15} | {'baseline':<18} | {'verified':<18} | "
+        f"{'repairs':<7} | {'functions':<22} | {'runtime'}"
+    )
+    print(header)
+    print("-" * len(header))
+
+    failed_count = 0
+    for item in results:
+        name = item["name"]
+        if item["status"] != "complete":
+            failed_count += 1
+            raw_err = item.get("error") or "failed"
+            err_msg = raw_err.get("message", str(raw_err)) if isinstance(raw_err, dict) else str(raw_err)
+            print(f"{name:<15} | {'ERR':<18} | {'ERR':<18} | {'-':<7} | {'-':<22} | {err_msg[:60]}")
+            continue
+        final = item["state"]
+        baseline = final.get("baseline") or {}
+        if baseline.get("summary"):
+            b_str = (
+                f"{baseline['summary']['records_matched']}/{baseline['summary']['records_compared']} "
+                f"({baseline['summary']['field_pass_rate']}%)"
+            )
+        else:
+            b_str = str(baseline.get("verdict") or "N/A")[:18]
+        verified = final["comparison"]["summary"]
+        v_str = f"{verified['records_matched']}/{verified['records_compared']} ({verified['field_pass_rate']}%)"
+        repairs = str(final["overall"]["repair_cycles"])
+        funcs = f"{final['overall']['verified']}V / {final['overall']['failed']}F / {final['overall']['untested']}U"
+        runtime_label = final["runtime"].get("label", "")
+        print(f"{name:<15} | {b_str:<18} | {v_str:<18} | {repairs:<7} | {funcs:<22} | {runtime_label}")
+
+    print("\nruns:")
+    for item in results:
+        print(f"  - {item['name']:<15} {item['run_id']} -> {store.directory(item['run_id'])}")
     print("eval log : eval/runs.jsonl")
     if not args.keep:
-        print("(run directory retained for audit; use --keep to suppress this note)")
-    return 0
+        print("(run directories retained for audit; use --keep to suppress this note)")
+    return 1 if failed_count else 0
 
 
 if __name__ == "__main__":

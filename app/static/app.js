@@ -300,6 +300,12 @@
     const auditLink = $("btn-audit-link");
     auditLink.hidden = state.status !== "complete";
     auditLink.dataset.run = state.id;
+    const reportLink = $("btn-download-report");
+    if (reportLink) {
+      reportLink.hidden = state.status !== "complete";
+      reportLink.href = `/api/runs/${encodeURIComponent(state.id)}/report?format=html`;
+      reportLink.download = `trace_report_${state.id}.html`;
+    }
     const statusText = STATUS_LABEL[state.status] || state.status;
     document.title = `${state.overall && state.overall.verdict ? state.overall.verdict + " · " : ""}TRACE`;
     const stepperProgress = $("stepper-progress");
@@ -634,7 +640,10 @@
 
     reviewCard.hidden = false;
     $("review-function-name").textContent = `${fn.name} · ${verdict}`;
-    $("review-hint").textContent = fn.reason || "Accept the machine evidence, edit the Python, or reject the function.";
+    $("review-hint").textContent =
+      normalised === "untested"
+        ? `Coverage caveat: ${fn.reason || "No input record exercised this path, so behavioral verification cannot claim it passed."}`
+        : fn.reason || "Accept the machine evidence, edit the Python, or reject the function.";
     const decision = (state.review && state.review.decisions && state.review.decisions[fn.name]) || null;
     $$(".review-buttons .btn").forEach((button) => {
       button.disabled = state.status !== "complete" || App.busy;
@@ -823,7 +832,7 @@
             return `
               <div class="mini-row">
                 <span><strong>${escapeHtml(call.kind)}</strong><br><span class="mini-origin">${escapeHtml(call.origin || "unknown")}${call.cache_hit ? " · cache hit" : ""}</span></span>
-                <span class="mini-origin">${attempts ? `${attempts} try${attempts === 1 ? "" : "ies"}${failedAttempts ? ` · ${failedAttempts} failed` : ""}` : "fixture"}</span>
+                <span class="mini-origin">${attempts ? `${attempts} ${attempts === 1 ? "try" : "tries"}${failedAttempts ? ` · ${failedAttempts} failed` : ""}` : call.cache_hit ? "cache" : "fixture"}</span>
               </div>`;
           })
           .join("")
@@ -843,6 +852,7 @@
       : `<div class="mini-row"><span>Run events appear after the pipeline starts.</span></div>`;
     const logLink = $("raw-log-link");
     if (logLink) logLink.href = `/api/runs/${encodeURIComponent(state.id)}/log`;
+    renderEvalTable();
 
     const files = App.artifacts.filter((file) => !file.path.startsWith("prompts/") && !file.path.startsWith("responses/"));
     const promptFiles = App.artifacts.filter((file) => file.path.startsWith("prompts/") || file.path.startsWith("responses/"));
@@ -856,6 +866,58 @@
             .join("/")}" target="_blank" rel="noopener">${escapeHtml(file.path)} <span class="mini-origin">${formatBytes(file.size)}</span></a>`,
       )
       .join("") || `<span class="muted" style="font-size:9px">Artifacts appear when the run completes.</span>`;
+  }
+
+  async function renderEvalTable() {
+    const container = $("eval-samples-table");
+    if (!container) return;
+    try {
+      const data = await fetchJson("/api/eval");
+      const samples = data.samples || [];
+      if (!samples.length) {
+        container.innerHTML = `<div class="mini-row"><span>No evaluation runs logged in eval/runs.jsonl yet.</span></div>`;
+        return;
+      }
+      container.innerHTML = `
+        <table class="eval-table">
+          <thead>
+            <tr>
+              <th>Sample</th>
+              <th>Baseline</th>
+              <th>Verified</th>
+              <th>Repairs</th>
+              <th>Hashes (COBOL / Prompt)</th>
+              <th>Runtime</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${samples
+              .map((row) => {
+                const bs = row.baseline_summary;
+                const vs = row.verified_summary;
+                const bText = bs
+                  ? `${bs.records_matched}/${bs.records_compared} (${pct(bs.field_pass_rate)})`
+                  : escapeHtml(row.baseline_verdict || "—");
+                const vText = vs
+                  ? `${vs.records_matched}/${vs.records_compared} (${pct(vs.field_pass_rate)})`
+                  : "—";
+                const hashes = [row.cobol_hash, row.baseline_prompt_sha256].filter(Boolean).join(" / ") || "—";
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(row.cobol_name)}</strong></td>
+                    <td>${escapeHtml(bText)}</td>
+                    <td>${escapeHtml(vText)}</td>
+                    <td>${escapeHtml(String(row.repair_cycles ?? 0))}</td>
+                    <td class="mono">${escapeHtml(hashes)}</td>
+                    <td>${escapeHtml(row.runtime || "—")}</td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>`;
+    } catch {
+      container.innerHTML = `<div class="mini-row"><span>Unable to load evaluation summary.</span></div>`;
+    }
   }
 
   function summariseEvent(data) {
@@ -1044,6 +1106,7 @@
       try {
         await startRun(App.modalFiles, $("inject-toggle").checked);
       } catch (error) {
+        renderBanner("error", "Upload rejected", error.message);
         toast(error.message, "error");
       } finally {
         setBusy(false);

@@ -43,6 +43,162 @@ def _sample_cases(input_text: str, layout: dict) -> list[dict]:
     return cases
 
 
+def _payroll_specs(fields: dict, pic_ref) -> list[dict]:
+    hours_f = fields.get("hours", {})
+    rate_f = fields.get("rate", {})
+    bonus_f = fields.get("bonus_pct", {})
+    adj_f = fields.get("adjustment", {})
+    id_f = fields.get("emp_id", {})
+    return [
+        {
+            "id": "edge-truncation-gross",
+            "label": "Non-ROUNDED gross truncation",
+            "category": "rounding",
+            "values": {"emp_id": "EDGE0001", "emp_name": "GROSS TRUNCATE", "hours": "10.33", "rate": "15.33", "bonus_pct": "3.33", "adjustment": "0.00"},
+            "rationale": "10.33 * 15.33 = 158.3589 must truncate to 158.35 without ROUNDED.",
+            "derived_from": [pic_ref(hours_f), pic_ref(rate_f)],
+        },
+        {
+            "id": "edge-half-cent-truncate",
+            "label": "Half-cent non-ROUNDED tie",
+            "category": "rounding",
+            "values": {"emp_id": "EDGE0002", "emp_name": "HALF CENT TRUNC", "hours": "1.00", "rate": "10.05", "bonus_pct": "5.00", "adjustment": "0.00"},
+            "rationale": "10.05 * 5% = 0.5025 and 10.10 * 5% = 0.505; non-ROUNDED COMPUTE must truncate rather than round half-up.",
+            "derived_from": [pic_ref(rate_f), pic_ref(bonus_f)],
+        },
+        {
+            "id": "edge-signed-neg-net",
+            "label": "Negative net pay (S9(5)V99)",
+            "category": "boundary",
+            "values": {"emp_id": "EDGE0003", "emp_name": "NEGATIVE NET", "hours": "10.00", "rate": "10.00", "bonus_pct": "0.00", "adjustment": "-500.00"},
+            "rationale": "Signed adjustment -500.00 exceeds 100.00 gross, producing negative OUT-NET-PAY (-400.00).",
+            "derived_from": [pic_ref(adj_f)],
+        },
+        {
+            "id": "edge-signed-fraction",
+            "label": "Signed deduction with cents",
+            "category": "boundary",
+            "values": {"emp_id": "EDGE0004", "emp_name": "SIGNED CENTS", "hours": "40.00", "rate": "25.00", "bonus_pct": "2.50", "adjustment": "-123.45"},
+            "rationale": "Exercises negative PIC S9(5)V99 overpunch with non-zero cents.",
+            "derived_from": [pic_ref(adj_f)],
+        },
+        {
+            "id": "edge-gross-overflow",
+            "label": "PIC 9(5)V99 gross overflow",
+            "category": "boundary",
+            "values": {"emp_id": "EDGE0005", "emp_name": "GROSS OVERFLOW", "hours": "250.00", "rate": "500.00", "bonus_pct": "10.00", "adjustment": "0.00"},
+            "rationale": "250.00 * 500.00 = 125000.00 exceeds PIC 9(5)V99 (99999.99) and truncates high-order digit to 25000.00.",
+            "derived_from": [pic_ref(hours_f), pic_ref(rate_f)],
+        },
+        {
+            "id": "edge-zero-hours",
+            "label": "Zero hours boundary",
+            "category": "boundary",
+            "values": {"emp_id": "EDGE0006", "emp_name": "ZERO HOURS", "hours": "0.00", "rate": "50.00", "bonus_pct": "5.00", "adjustment": "25.00"},
+            "rationale": "Zero hours yields zero gross/bonus and net equal to positive signed adjustment.",
+            "derived_from": [pic_ref(hours_f), pic_ref(adj_f)],
+        },
+        {
+            "id": "edge-hours-over-limit",
+            "label": "Hours > 300 rejected",
+            "category": "error",
+            "values": {"emp_id": "EDGE0007", "emp_name": "OVER HOURS", "hours": "300.01", "rate": "20.00", "bonus_pct": "5.00", "adjustment": "0.00"},
+            "rationale": "300.01 exceeds maximum 300.00 hours and must emit ER with error code 2.",
+            "derived_from": [pic_ref(hours_f)],
+        },
+        {
+            "id": "edge-blank-emp-id",
+            "label": "Blank employee ID rejected",
+            "category": "error",
+            "values": {"emp_id": "", "emp_name": "BLANK EMP", "hours": "40.00", "rate": "20.00", "bonus_pct": "0.00", "adjustment": "0.00"},
+            "rationale": "Blank IN-EMP-ID must emit ER with error code 1.",
+            "derived_from": [pic_ref(id_f)],
+        },
+    ]
+
+
+def _loan_specs(fields: dict, pic_ref) -> list[dict]:
+    principal_f = fields.get("principal", {})
+    rate_f = fields.get("annual_rate", {})
+    term_f = fields.get("term_months", {})
+    date_f = fields.get("start_date", {})
+    fee_f = fields.get("fee_code", {})
+    return [
+        {
+            "id": "edge-half-cent-rounded",
+            "label": "ROUNDED vs truncated fee",
+            "category": "rounding",
+            "values": {"loan_id": "EDGE0001", "borrower": "ROUNDED VS TRUNC", "principal": "101.00", "annual_rate": "4.5000", "term_months": "12", "start_date": "20240115", "fee_code": "1"},
+            "rationale": "Monthly interest 0.37875 rounds half-up to 0.38; 1.25% fee 1.2625 truncates to 1.26.",
+            "derived_from": [pic_ref(principal_f), pic_ref(rate_f), pic_ref(fee_f)],
+        },
+        {
+            "id": "edge-half-cent-tie",
+            "label": "Exact half-cent interest tie",
+            "category": "rounding",
+            "values": {"loan_id": "EDGE0002", "borrower": "HALF CENT TIE", "principal": "100.00", "annual_rate": "0.0600", "term_months": "1", "start_date": "20240115", "fee_code": "0"},
+            "rationale": "100.00 * 0.06% / 12 = 0.005 rounds half-up to 0.01.",
+            "derived_from": [pic_ref(principal_f), pic_ref(rate_f)],
+        },
+        {
+            "id": "edge-leap-jan-clamp",
+            "label": "Leap-year Jan 31 clamp",
+            "category": "date",
+            "values": {"loan_id": "EDGE0003", "borrower": "LEAP JAN CLAMP", "principal": "1000.00", "annual_rate": "5.0000", "term_months": "12", "start_date": "20240131", "fee_code": "1"},
+            "rationale": "2024-01-31 + 1 month must clamp to 2024-02-29 (leap year).",
+            "derived_from": [pic_ref(date_f)],
+        },
+        {
+            "id": "edge-nonleap-jan-clamp",
+            "label": "Non-leap Jan 31 clamp",
+            "category": "date",
+            "values": {"loan_id": "EDGE0004", "borrower": "NONLEAP CLAMP", "principal": "1000.00", "annual_rate": "5.0000", "term_months": "12", "start_date": "20230131", "fee_code": "1"},
+            "rationale": "2023-01-31 + 1 month must clamp to 2023-02-28.",
+            "derived_from": [pic_ref(date_f)],
+        },
+        {
+            "id": "edge-leap-day-maturity",
+            "label": "Leap day + 12 months",
+            "category": "date",
+            "values": {"loan_id": "EDGE0005", "borrower": "LEAP DAY MAT", "principal": "5000.00", "annual_rate": "5.2500", "term_months": "12", "start_date": "20240229", "fee_code": "2"},
+            "rationale": "2024-02-29 + 12 months must clamp to 2025-02-28.",
+            "derived_from": [pic_ref(date_f), pic_ref(term_f)],
+        },
+        {
+            "id": "edge-invalid-leap-day",
+            "label": "Invalid leap day rejected",
+            "category": "error",
+            "values": {"loan_id": "EDGE0006", "borrower": "BAD LEAP DAY", "principal": "1000.00", "annual_rate": "4.0000", "term_months": "12", "start_date": "20230229", "fee_code": "0"},
+            "rationale": "2023 is not a leap year; must emit ER with error code 3.",
+            "derived_from": [pic_ref(date_f)],
+        },
+        {
+            "id": "edge-zero-term",
+            "label": "Zero term rejected",
+            "category": "error",
+            "values": {"loan_id": "EDGE0007", "borrower": "ZERO TERM", "principal": "1000.00", "annual_rate": "5.0000", "term_months": "0", "start_date": "20240615", "fee_code": "0"},
+            "rationale": "Term 0 is outside 1..360; must emit ER with error code 2.",
+            "derived_from": [pic_ref(term_f)],
+        },
+        {
+            "id": "edge-invalid-fee-code",
+            "label": "Invalid fee code rejected",
+            "category": "error",
+            "values": {"loan_id": "EDGE0008", "borrower": "BAD FEE CODE", "principal": "1000.00", "annual_rate": "5.0000", "term_months": "12", "start_date": "20240615", "fee_code": "9"},
+            "rationale": "Fee code 9 is outside 0..2; must emit ER with error code 4.",
+            "derived_from": [pic_ref(fee_f)],
+        },
+        {
+            "id": "edge-max-term-clamp",
+            "label": "360-month maturity clamp",
+            "category": "boundary",
+            "values": {"loan_id": "EDGE0009", "borrower": "MAX TERM CLAMP", "principal": "25000.00", "annual_rate": "6.0000", "term_months": "360", "start_date": "20240131", "fee_code": "2"},
+            "rationale": "30-year term from 2024-01-31 clamps first due to 2024-02-29 and maturity to 2054-01-31.",
+            "derived_from": [pic_ref(term_f), pic_ref(date_f)],
+        },
+    ]
+
+
 def generate_edge_cases(cobol: str, input_text: str) -> dict:
     """Derive additional records from PIC widths and the COBOL rules.
 
@@ -219,15 +375,26 @@ def generate_edge_cases(cobol: str, input_text: str) -> dict:
         },
     ]
 
+    if "emp_id" in fields and "adjustment" in fields:
+        specifications = _payroll_specs(fields, pic_ref)
+    elif "loan_id" in fields and "fee_code" in fields:
+        specifications = _loan_specs(fields, pic_ref)
+
     sample_cases = _sample_cases(input_text, input_layout)
     edge_cases = []
     for spec in specifications:
         record = _build_record(base, input_layout, spec["values"])
+        input_id = (
+            spec["values"].get("acct_id")
+            or spec["values"].get("emp_id")
+            or spec["values"].get("loan_id")
+            or ""
+        )
         edge_cases.append(
             {
                 "id": spec["id"],
                 "label": spec["label"],
-                "input_id": spec["values"].get("acct_id", ""),
+                "input_id": input_id,
                 "source": "edge",
                 "category": spec["category"],
                 "record": record,

@@ -7,14 +7,15 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .cobol_runtime import cobol_runtime
-from .config import SAMPLE_DIR, STATIC_DIR, settings
+from .config import EVAL_DIR, SAMPLE_DIR, STATIC_DIR, settings
 from .gemini import gemini
 from .models import CreateRunResponse, ReviewRequest
 from .pipeline import apply_review, run_pipeline
+from .report import build_report_data, render_report_html
 from .store import store
 
 
@@ -54,6 +55,48 @@ def sample_files() -> dict:
         "input": (SAMPLE_DIR / "sample_input.dat").read_text(encoding="utf-8"),
         "description": "Synthetic MIT-licensed interest/tax batch module with an inactive late-penalty paragraph.",
     }
+
+
+@app.get("/api/eval")
+def get_eval_summary() -> dict:
+    log_path = EVAL_DIR / "runs.jsonl"
+    if not log_path.exists():
+        return {"samples": []}
+    by_sample: dict[str, dict] = {}
+    for line in log_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        name = rec.get("cobol_name") or (
+            "interest_tax.cob" if str(rec.get("run_id", "")).startswith("eval_interest_tax") else ""
+        )
+        if not name:
+            continue
+        base = rec.get("baseline") or {}
+        ver = rec.get("verified") or {}
+        by_sample[name] = {
+            "cobol_name": name,
+            "run_id": rec.get("run_id"),
+            "created_at": rec.get("created_at"),
+            "model": rec.get("model"),
+            "gemini_mode": rec.get("gemini_mode"),
+            "runtime": (rec.get("cobol_runtime") or {}).get("label"),
+            "cobol_hash": rec.get("cobol_hash"),
+            "baseline_verdict": base.get("verdict"),
+            "baseline_summary": base.get("summary"),
+            "baseline_error": base.get("error"),
+            "baseline_prompt_sha256": base.get("prompt_sha256"),
+            "baseline_response_sha256": base.get("response_sha256"),
+            "verified_summary": ver.get("summary"),
+            "repair_cycles": ver.get("repair_cycles", 0),
+            "verified_prompt_sha256": ver.get("prompt_sha256"),
+            "verified_response_sha256": ver.get("response_sha256"),
+        }
+    return {"samples": list(by_sample.values())}
 
 
 @app.get("/api/runs")
@@ -114,6 +157,20 @@ def get_run_log(run_id: str) -> dict:
         "runtime": state.get("runtime", {}),
         "privacy": state.get("privacy"),
     }
+
+
+@app.get("/api/runs/{run_id}/report")
+def get_run_report(run_id: str, format: str = "html"):
+    state = store.get(run_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    fmt = format.strip().lower()
+    if fmt not in {"json", "html"}:
+        raise HTTPException(status_code=400, detail="format must be 'json' or 'html'")
+    report = build_report_data(run_id, state, store.directory(run_id))
+    if fmt == "json":
+        return JSONResponse(content=report)
+    return HTMLResponse(content=render_report_html(report))
 
 
 @app.post("/api/runs/{run_id}/review")

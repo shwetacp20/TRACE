@@ -205,25 +205,34 @@ def layouts_or_defaults(cobol: str) -> dict:
     return layouts
 
 
-def _display_from_cents(value: Decimal, decimals: int, size: int) -> str:
+def _display_from_cents(value: Decimal, decimals: int, size: int, signed: bool = False) -> str:
     scaled = int(value.scaleb(decimals).to_integral_value())
+    if signed and scaled < 0:
+        digits = f"{abs(scaled):0{size}d}"[-size:]
+        last = chr(ord("p") + int(digits[-1]))
+        return digits[:-1] + last
     return f"{scaled:0{size}d}"
 
 
 def update_field(record: str, field: dict, value) -> str:
     """Write a logical value into a fixed-width PIC slice."""
     width = field["size"]
+    signed = field.get("pic", "").upper().startswith("S")
     if field.get("alphanumeric"):
         text = str(value)[:width].ljust(width)
-    elif field["normalized_name"] in {"start_date", "maturity"}:
+    elif field["normalized_name"] in {"start_date", "maturity", "first_due_date", "maturity_date"}:
         text = str(value)[:width].rjust(width, "0")
     else:
         decimal_value = Decimal(str(value))
-        text = _display_from_cents(decimal_value, int(field.get("decimals", 0)), width)
+        text = _display_from_cents(decimal_value, int(field.get("decimals", 0)), width, signed=signed)
         if len(text) > width:
             text = text[-width:]
     record = record.ljust(field["offset"] + width)
     return record[: field["offset"]] + text + record[field["offset"] + width :]
+
+
+_NEG_OVERPUNCH = {chr(ord("p") + d): str(d) for d in range(10)}
+_NEG_OVERPUNCH.update({"}": "0", **{chr(ord("J") + d - 1): str(d) for d in range(1, 10)}})
 
 
 def render_numeric(value, field: dict) -> str:
@@ -235,13 +244,17 @@ def render_numeric(value, field: dict) -> str:
         return ""
     decimals = int(field.get("decimals", 0))
     digits = raw.rjust(field["size"], "0")
-    if field["normalized_name"] in {"start_date", "maturity"}:
+    sign = ""
+    if field.get("pic", "").upper().startswith("S") and digits and digits[-1] in _NEG_OVERPUNCH:
+        sign = "-"
+        digits = digits[:-1] + _NEG_OVERPUNCH[digits[-1]]
+    if field["normalized_name"] in {"start_date", "maturity", "first_due_date", "maturity_date"}:
         if len(digits) == 8 and digits.isdigit():
             return f"{digits[0:4]}-{digits[4:6]}-{digits[6:8]}"
         return digits
     if decimals <= 0:
-        return digits
-    return f"{digits[:-decimals]}.{digits[-decimals:]}"
+        return f"{sign}{digits}"
+    return f"{sign}{digits[:-decimals]}.{digits[-decimals:]}"
 
 
 def parse_output_record(line: str, layout: dict) -> dict:

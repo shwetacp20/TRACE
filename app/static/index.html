@@ -73,6 +73,7 @@
       <div class="run-strip-actions">
         <span class="run-id" id="run-id">no run</span>
         <button class="btn btn-ghost btn-small" id="btn-rerun" type="button" disabled>Re-run demo</button>
+        <a class="btn btn-ghost btn-small" id="btn-download-report" href="#" download hidden>Download report</a>
         <a class="btn btn-ghost btn-small" id="btn-audit-link" href="#" hidden>Open audit log</a>
       </div>
     </section>
@@ -254,6 +255,10 @@
           </div>
           <div class="eval-grid" id="eval-grid"></div>
           <div id="eval-delta"></div>
+          <div class="audit-card audit-eval-table">
+            <div class="audit-card-head"><strong>Evaluation summary across samples</strong><span class="muted">eval/runs.jsonl</span></div>
+            <div id="eval-samples-table"></div>
+          </div>
           <div class="audit-grid">
             <div class="audit-card">
               <div class="audit-card-head"><strong>Gemini calls & cache</strong><span id="cache-count" class="count-pill">0</span></div>

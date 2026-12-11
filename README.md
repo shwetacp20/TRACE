@@ -113,7 +113,7 @@ python scripts/evaluate.py --no-injection
 python -m pytest -q
 ```
 
-Expected demo result:
+Expected demo result (offline fixture on `interest_tax`):
 
 ```
 === baseline prompt ===
@@ -128,6 +128,14 @@ repair cycles   : 1
 runtime         : GnuCOBOL 3.2 · native
 functions       : 6 verified, 0 failed, 1 untested
 ```
+
+Live evaluation across all three bundled samples (`gemini-3.5-flash-lite`, fair I/O contract baseline vs verified pipeline):
+
+| Sample | Baseline | Verified | Repairs | Runtime |
+| --- | --- | --- | --- | --- |
+| `interest_tax` | `0/34` (`45.0%`) | `32/34` (`99.4%`) | 3 | `GnuCOBOL 3.2 · native` |
+| `payroll` | `11/16` (`93.8%`) | `13/16` (`96.5%`) | 3 | `GnuCOBOL 3.2 · native` |
+| `loan_schedule` | `17/17` (`100.0%`) | `17/17` (`100.0%`) | 1 | `GnuCOBOL 3.2 · native` |
 
 Every run writes `runs/<run_id>/`:
 
@@ -166,6 +174,8 @@ being counted as passes.
 | `GET /api/runs/{id}/log` | Audit events, evaluation record, runtime metadata |
 | `GET /api/runs/{id}/artifacts` | Artifact listing |
 | `GET /api/runs/{id}/artifacts/{path}` | Artifact download |
+| `GET /api/runs/{id}/report` | Downloadable verification report (`?format=html` or `?format=json`) |
+| `GET /api/eval` | Latest per-sample evaluation summary from `eval/runs.jsonl` |
 | `POST /api/runs/{id}/review` | Accept / reject / edit a function |
 
 ## Layout
@@ -180,10 +190,11 @@ app/
   cobol_runtime.py   Docker / native GnuCOBOL / labelled oracle fallback
   python_runtime.py  isolated Python harness, Decimal lint, fault injector
   comparator.py      field and record diffs, per-function verdicts
+  report.py          JSON and self-contained printable HTML verification reports
   models.py, store.py, config.py
   fixtures/          MIT sample translations, rules, metadata, baseline
   static/            side-by-side UI
-sample/              MIT synthetic COBOL, 16-row feed, authoritative output
+sample/              MIT synthetic COBOL samples (interest_tax, payroll, loan_schedule) and feeds
 docker/              prebuilt GnuCOBOL runner image + entrypoint
 scripts/             Docker setup, reproducible evaluation
 tests/               pipeline, artifacts, rounding and gate tests

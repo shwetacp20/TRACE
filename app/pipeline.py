@@ -165,7 +165,33 @@ def _run_and_compare(
     filename = _write_attempt_module(run_id, label, code, prompt, response)
     result = run_python_module(code, input_text, workdir, label)
     if not result.get("ok"):
-        raise RuntimeError(f"Python attempt {label} failed: {result.get('error') or result.get('stderr')}")
+        err_text = (result.get("error") or result.get("stderr") or "Python runtime error")[-800:]
+        comparison = compare_outputs(
+            cobol_text,
+            "",
+            state["test_cases"],
+            _full_output_layout(layouts),
+            functions,
+            rules,
+        )
+        comparison["mismatches"].insert(
+            0,
+            {
+                "index": 1,
+                "input_id": "",
+                "case_id": "runtime_error",
+                "case_label": "Python runtime error",
+                "field": "runtime_error",
+                "pic": "",
+                "cobol_raw": "",
+                "python_raw": "",
+                "cobol_display": "OK",
+                "python_display": err_text,
+                "function": "process_record",
+                "rule_id": "",
+            },
+        )
+        return result, comparison, {"module_file": filename, **{k: v for k, v in result.items() if k != "output_text"}}
     comparison = compare_outputs(
         cobol_text,
         result["output_text"],
@@ -214,6 +240,16 @@ def run_pipeline(run_id: str) -> None:
         except UnicodeDecodeError:
             input_text = input_bytes.decode("latin-1")
         layouts = layouts_or_defaults(cobol)
+        expected_len = layouts["input"]["size"]
+        for line_no, raw_line in enumerate(input_text.splitlines(), start=1):
+            clean_line = raw_line.rstrip("\r\n")
+            if not clean_line:
+                continue
+            if len(clean_line) != expected_len:
+                raise ValueError(
+                    f"Input record length mismatch on line {line_no}: "
+                    f"expected {expected_len} characters for {layouts['input']['name']}, got {len(clean_line)}."
+                )
         sample_hash = gemini.sample_hash()
         cobol_hash = _sha(cobol_bytes)
         is_sample = cobol_hash == sample_hash
@@ -476,11 +512,21 @@ def run_pipeline(run_id: str) -> None:
         # 9. audit / baseline evaluation ----------------------------------
         _set_step(state, "audit", "running", "Running generic-prompt baseline for the audit log")
         baseline_info = None
+        baseline_prompt = ""
+        baseline_code = ""
         try:
-            baseline_result = gemini.translate_baseline(cobol, state["source"]["cobol_name"], is_sample)
+            baseline_result = gemini.translate_baseline(
+                cobol,
+                state["source"]["cobol_name"],
+                is_sample,
+                layouts=layouts,
+            )
+            baseline_prompt = baseline_result.get("prompt") or ""
             baseline_code = baseline_result["data"]["module_code"]
-            if baseline_result.get("prompt"):
-                store.write_artifact(run_id, "prompts/baseline.txt", baseline_result["prompt"])
+            if baseline_prompt:
+                store.write_artifact(run_id, "prompts/baseline.txt", baseline_prompt)
+            store.write_artifact(run_id, "responses/baseline.py", baseline_code)
+            _update_gemini_meta(state, "baseline", baseline_result, "prompts/baseline.txt")
             baseline_inspection = inspect_code(baseline_code)
             baseline_py = run_python_module(baseline_code, all_input_text, workdir, "baseline")
             if baseline_py.get("ok"):
@@ -501,22 +547,33 @@ def run_pipeline(run_id: str) -> None:
                     "summary": baseline_comparison["summary"],
                     "verdict": "Pass" if baseline_comparison["summary"]["field_mismatches"] == 0 else "Fail",
                     "sample_mismatches": baseline_comparison["mismatches"][:12],
+                    "prompt": baseline_prompt,
+                    "prompt_sha256": _sha(baseline_prompt.encode("utf-8"))[:16] if baseline_prompt else "",
+                    "response": baseline_code,
+                    "response_sha256": _sha(baseline_code.encode("utf-8"))[:16],
                 }
-                _update_gemini_meta(state, "baseline", baseline_result, "prompts/baseline.txt")
             else:
                 baseline_info = {
                     "origin": baseline_result.get("origin"),
+                    "cache_hit": baseline_result.get("cache_hit", False),
+                    "model": baseline_result.get("model"),
                     "inspection": baseline_inspection,
                     "error": baseline_py.get("error") or baseline_py.get("stderr"),
                     "verdict": "Fail",
+                    "prompt": baseline_prompt,
+                    "prompt_sha256": _sha(baseline_prompt.encode("utf-8"))[:16] if baseline_prompt else "",
+                    "response": baseline_code,
+                    "response_sha256": _sha(baseline_code.encode("utf-8"))[:16],
                 }
         except GeminiError as exc:
             baseline_info = {"error": str(exc), "verdict": "Unavailable"}
             state["warning"] = ((state.get("warning") or "") + " Baseline evaluation unavailable: " + str(exc)).strip()
 
+        verified_prompt = translation_result.get("prompt") or ""
         eval_record = {
             "run_id": run_id,
             "created_at": now_iso(),
+            "cobol_name": state["source"]["cobol_name"],
             "model": settings.gemini_model,
             "gemini_mode": "live" if settings.gemini_live else "offline-fixture",
             "cobol_runtime": state["runtime"],
@@ -528,9 +585,13 @@ def run_pipeline(run_id: str) -> None:
                 "verdicts": {item["name"]: item["verdict"] for item in verdicts},
                 "summary": current_comparison["summary"],
                 "repair_cycles": repair_cycles,
+                "prompt": verified_prompt,
+                "prompt_sha256": _sha(verified_prompt.encode("utf-8"))[:16] if verified_prompt else "",
+                "response": current_code,
+                "response_sha256": _sha(current_code.encode("utf-8"))[:16],
             },
             "prompt_profile": {
-                "baseline": "Generic 'translate this COBOL' plus code-only output. No rule extraction, Decimal mandate or repair.",
+                "baseline": "Generic 'translate this COBOL' with same I/O contract and layouts; no rounding or Decimal guidance.",
                 "verified": "Rules with source lines + Decimal-only translation + generated edge records + COBOL oracle + bounded repair.",
             },
         }

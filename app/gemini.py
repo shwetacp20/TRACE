@@ -68,8 +68,14 @@ def _annotate_functions(code: str, metadata: list[dict]) -> list[dict]:
         spans = {}
     annotated = []
     for item in metadata:
+        if not isinstance(item, dict):
+            continue
         entry = dict(item)
-        span = spans.get(entry["name"])
+        name = entry.get("name") or entry.get("function") or ""
+        if not name:
+            continue
+        entry["name"] = name
+        span = spans.get(name)
         entry["python_lines"] = list(span) if span else []
         entry["kind"] = "business"
         annotated.append(entry)
@@ -161,9 +167,26 @@ class GeminiService:
         result["prompt"] = prompt
         return result
 
-    def translate_baseline(self, cobol: str, source_name: str, is_sample: bool) -> dict:
+    def translate_baseline(
+        self,
+        cobol: str,
+        source_name: str,
+        is_sample: bool,
+        layouts: dict | None = None,
+    ) -> dict:
+        layout_block = (
+            f"\nCOBOL record layouts:\n{json.dumps(layouts, indent=2)}\n"
+            if layouts
+            else ""
+        )
         prompt = (
-            f"{BASELINE_SYSTEM}\n\nFile: {source_name}\n\n"
+            f"{self.privacy_note()}\n\n"
+            f"{BASELINE_SYSTEM}\n\n"
+            "I/O contract:\n"
+            "1. Expose `process_record(raw: str) -> str` and `process_text(text: str) -> list[str]`.\n"
+            "2. Parse fixed-width input records and format fixed-width output records matching the COBOL record layouts.\n"
+            f"{layout_block}\n"
+            f"File: {source_name}\n\n"
             f"```cobol\n{cobol}\n```\n"
         )
         result = self._call(
@@ -276,8 +299,9 @@ Hard requirements:
    Never use float, and never rely on the ambient Decimal context for a rounding decision.
 3. Parse fixed-width fields by byte offsets, not by splitting on whitespace or commas.
 4. Reproduce error rows exactly; some invalid paths retain computed intermediate values.
-5. Each function docstring must tag the COBOL source lines, e.g. "COBOL lines 1200-1212".
-6. Return only JSON with `module_code` and `functions` metadata:
+5. For signed PIC S9(...) fields (GnuCOBOL ASCII trailing overpunch), decode/encode negative last digits 'p'..'y' (0x70..0x79) as -0..-9.
+6. Each function docstring must tag the COBOL source lines, e.g. "COBOL lines 1200-1212".
+7. Return only JSON with `module_code` and `functions` metadata:
 {{
   "module_code": "complete Python source",
   "functions": [
@@ -390,16 +414,17 @@ COBOL source for reference:
         key = self._cache_key(kind, prompt)
         cached = self._cache_get(key)
         if cached and not settings.force_cache_refresh:
-            return {
-                "data": cached["response"],
-                "cache_hit": True,
-                "origin": cached.get("origin", "cache"),
-                "model": cached.get("model", settings.gemini_model),
-                "attempts": [],
-                "warning": None,
-                "prompt": prompt,
-                "cache_key": key,
-            }
+            if not settings.gemini_live or cached.get("origin") == "gemini-live":
+                return {
+                    "data": cached["response"],
+                    "cache_hit": True,
+                    "origin": cached.get("origin", "cache"),
+                    "model": cached.get("model", settings.gemini_model),
+                    "attempts": [],
+                    "warning": None,
+                    "prompt": prompt,
+                    "cache_key": key,
+                }
 
         if not settings.gemini_live:
             data = json.loads(json.dumps(fixture or {}))

@@ -747,3 +747,9 @@ button { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+.audit-eval-table { margin-bottom: 16px; overflow-x: auto; }
+.eval-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+.eval-table th, .eval-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border, #e2e8f0); }
+.eval-table th { font-weight: 600; color: var(--muted, #64748b); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.eval-table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
