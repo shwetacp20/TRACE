@@ -269,7 +269,7 @@ def render_report_html(report: dict) -> str:
     <div class="kv"><strong>Input Feed</strong>{_esc(src['input_name'])} ({_esc(src['input_records'])} seed rows · {_esc(report['records_tested'])} total tested)<div class="mono">SHA-256: {_esc(src['input_sha256'])}</div></div>
     <div class="kv"><strong>COBOL Runtime</strong>{_esc(rt['label'])}<div class="mono">{_esc(rt['version'] or rt['detail'])}</div></div>
     <div class="kv"><strong>Gemini</strong>Mode: {_esc(gem['mode'])} · Model: {_esc(gem['model'])}</div>
-    <div class="kv"><strong>Overall Verdict</strong>{_esc(ov.get('verdict', 'Untested'))} ({_esc(ov.get('verified', 0))}V / {_esc(ov.get('failed', 0))}F / {_esc(ov.get('untested', 0))}U · {_esc(ov.get('records_matched', 0))}/{_esc(ov.get('records_compared', 0))} records matched)</div>
+    <div class="kv"><strong>Overall Verdict</strong>{_esc(ov.get('verdict_status') or ov.get('verdict', 'Untested'))} ({_esc(ov.get('verified', 0))}V / {_esc(ov.get('failed', 0))}F / {_esc(ov.get('untested', 0))}U · {_esc(ov.get('records_matched', 0))}/{_esc(ov.get('records_compared', 0))} records matched)</div>
     <div class="kv"><strong>Baseline Comparison</strong>Verdict: {_esc(base.get('verdict', 'N/A'))} · {_esc(base_text)}</div>
   </div>
 

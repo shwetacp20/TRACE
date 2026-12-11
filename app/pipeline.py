@@ -496,7 +496,13 @@ def run_pipeline(run_id: str) -> None:
 
         # 8. verdicts ------------------------------------------------------
         _set_step(state, "verdict", "running", "Computing per-function pass/fail coverage")
-        verdicts, overall = build_verdicts(functions, current_comparison, all_cases, state.get("review", {}).get("decisions"))
+        verdicts, overall = build_verdicts(
+            functions,
+            current_comparison,
+            all_cases,
+            state.get("review", {}).get("decisions"),
+            repair_cycles=repair_cycles,
+        )
         overall["repair_cycles"] = repair_cycles
         state["verdicts"] = verdicts
         state["overall"] = overall

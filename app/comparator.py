@@ -2,14 +2,29 @@ from __future__ import annotations
 
 import hashlib
 
-from .cobol_parser import parse_output_record, render_numeric
+from .cobol_parser import normalize_field_name, parse_output_record, render_numeric
+
+_FIELD_ALIASES = {
+    "gross": "gross_pay",
+    "net": "net_pay",
+    "fee": "origination_fee",
+}
+
+
+def _norm_field(name: str) -> str:
+    norm = normalize_field_name(name)
+    return _FIELD_ALIASES.get(norm, norm)
 
 
 def _field_map(functions: list[dict]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for function in functions:
         for field in function.get("output_fields", []):
-            mapping.setdefault(field, function["name"])
+            norm = normalize_field_name(field)
+            mapping.setdefault(norm, function["name"])
+            aliased = _FIELD_ALIASES.get(norm)
+            if aliased:
+                mapping.setdefault(aliased, function["name"])
     return mapping
 
 
@@ -17,7 +32,11 @@ def _rule_map(rules: dict | None) -> dict[str, str]:
     values: dict[str, str] = {}
     for rule in (rules or {}).get("rules", []):
         for field in rule.get("affected_fields", []):
-            values.setdefault(field, rule["id"])
+            norm = normalize_field_name(field)
+            values.setdefault(norm, rule["id"])
+            aliased = _FIELD_ALIASES.get(norm)
+            if aliased:
+                values.setdefault(aliased, rule["id"])
     return values
 
 
@@ -123,23 +142,35 @@ def build_verdicts(
     comparison: dict,
     test_cases: list[dict],
     previous_reviews: dict | None = None,
+    repair_cycles: int = 0,
 ) -> tuple[list[dict], dict]:
     reviews = previous_reviews or {}
-    mismatch_fields = {item["field"] for item in comparison.get("mismatches", [])}
+    mismatches = comparison.get("mismatches", [])
+    mismatch_fields = {item["field"] for item in mismatches}
+    mismatch_diffs = {}
+    for item in mismatches:
+        mismatch_diffs.setdefault(
+            item["field"],
+            f"rec {item['index']} ({item.get('input_id', '')}): expected {item.get('cobol_display')}, got {item.get('python_display')}",
+        )
+
     verdicts = []
     for function in functions:
         name = function["name"]
-        verdict_fields = function.get("verdict_fields", function.get("output_fields", []))
+        raw_fields = function.get("verdict_fields") or function.get("output_fields", [])
+        verdict_fields = {_norm_field(f) for f in raw_fields} | {normalize_field_name(f) for f in raw_fields}
         if not verdict_fields:
             verdict = "Untested"
             coverage_count = 0
             reason = "No executed batch path reaches this function; it cannot be verified from the supplied input."
         else:
-            failed_fields = sorted(set(verdict_fields) & mismatch_fields)
+            failed_fields = sorted(verdict_fields & mismatch_fields)
             if failed_fields:
                 verdict = "Failed"
                 coverage_count = len(test_cases)
-                reason = "Mismatched field(s): " + ", ".join(failed_fields)
+                diffs = "; ".join(mismatch_diffs[f] for f in failed_fields if f in mismatch_diffs)
+                prefix = f"Failed (Unresolved after {repair_cycles} repairs)" if repair_cycles > 0 else "Mismatched field(s)"
+                reason = f"{prefix}: {', '.join(failed_fields)} ({diffs})" if diffs else f"{prefix}: {', '.join(failed_fields)}"
             else:
                 verdict = "Verified"
                 coverage_count = len(test_cases)
@@ -155,28 +186,44 @@ def build_verdicts(
                 "review": review,
             }
         )
+
+    total_mismatches = comparison["summary"]["field_mismatches"]
+    if total_mismatches > 0 and not any(item["verdict"] == "Failed" for item in verdicts) and verdicts:
+        target = next((item for item in verdicts if item["name"] == "process_record"), None) or next(
+            (item for item in verdicts if item["verdict"] != "Untested"), verdicts[0]
+        )
+        diffs = "; ".join(mismatch_diffs[f] for f in sorted(mismatch_fields) if f in mismatch_diffs)
+        prefix = f"Failed (Unresolved after {repair_cycles} repairs)" if repair_cycles > 0 else "Mismatched field(s)"
+        target["verdict"] = "Failed"
+        target["records_covered"] = len(test_cases)
+        target["reason"] = f"{prefix}: {', '.join(sorted(mismatch_fields))} ({diffs})"
+
     verified_count = sum(1 for item in verdicts if item["verdict"] == "Verified")
     failed_count = sum(1 for item in verdicts if item["verdict"] == "Failed")
+    has_failures = failed_count > 0 or total_mismatches > 0
+    unresolved = has_failures and repair_cycles > 0
+    verdict_status = f"Failed (Unresolved after {repair_cycles} repairs)" if unresolved else (
+        "Failed" if has_failures else ("Verified" if verified_count else "Untested")
+    )
     overall = {
-        # The headline covers functions exercised by the batch. Untested
-        # functions remain visible as separate caveats rather than silently
-        # turning a successful verification into a false negative.
-        "verdict": "Failed" if failed_count else ("Verified" if verified_count else "Untested"),
+        "verdict": "Failed" if has_failures else ("Verified" if verified_count else "Untested"),
+        "verdict_status": verdict_status,
+        "unresolved_after_repairs": unresolved,
         "verdict_note": (
-            f"{failed_count} function(s) failed; no replacement should ship."
-            if failed_count
+            f"{verdict_status} — {total_mismatches} field mismatch(es) remain across {', '.join(sorted(mismatch_fields))}; no replacement should ship."
+            if has_failures
             else (
                 f"{verified_count} functions verified against COBOL. "
                 f"{sum(1 for item in verdicts if item['verdict'] == 'Untested')} untested path(s) need human coverage."
             )
         ),
         "verified": verified_count,
-        "failed": sum(1 for item in verdicts if item["verdict"] == "Failed"),
+        "failed": failed_count,
         "untested": sum(1 for item in verdicts if item["verdict"] == "Untested"),
         "total": len(verdicts),
         "records_compared": comparison["summary"]["records_compared"],
         "records_matched": comparison["summary"]["records_matched"],
-        "field_mismatches": comparison["summary"]["field_mismatches"],
-        "repair_cycles": 0,
+        "field_mismatches": total_mismatches,
+        "repair_cycles": repair_cycles,
     }
     return verdicts, overall

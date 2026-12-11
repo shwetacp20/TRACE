@@ -355,7 +355,11 @@
     ring.style.setProperty("--pct", String(pctValue));
     $("hero-count").textContent = total ? `${verified}/${total}` : "…";
     $("hero-verdict").textContent =
-      state.status === "error" ? "Stopped" : total ? overall.verdict : STATUS_LABEL[state.status] || "Running";
+      state.status === "error"
+        ? "Stopped"
+        : total
+          ? overall.verdict_status || overall.verdict
+          : STATUS_LABEL[state.status] || "Running";
     $("orbit-caption").textContent = total
       ? `${verified} verified · ${failed} failed · ${untested} untested. ${overall.verdict_note || ""}`.trim()
       : orbitCaptionFor(state);

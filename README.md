@@ -54,12 +54,14 @@ Requirements: Python 3.10+, and one of:
   (auto-detected, but not committed because it is a binary distribution).
 
 ```powershell
-git clone https://github.com/tarun215/codered.git
-cd codered
+git clone https://github.com/shwetacp20/TRACE.git
+cd TRACE
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env      # optional; blank key = deterministic offline fixtures
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
+
+> **Windows MSYS2 note:** If using native GnuCOBOL on Windows, ensure `C:\msys64\ucrt64\bin` precedes any legacy MinGW installation in your `PATH`.
 
 Open <http://127.0.0.1:8000>. The pipeline starts automatically and streams progress
 into the UI. `python -m app.main` is equivalent. Generated runs, the local Gemini cache,
@@ -113,29 +115,13 @@ python scripts/evaluate.py --no-injection
 python -m pytest -q
 ```
 
-Expected demo result (offline fixture on `interest_tax`):
+Live evaluation across all three bundled samples (`gemini-3.5-flash-lite`, fair I/O contract baseline vs verified pipeline — see [docs/eval_results.md](docs/eval_results.md) for both injected and `--no-injection` tables):
 
-```
-=== baseline prompt ===
-records matched : 14/34
-field pass rate : 94.1%
-verdict         : Fail
-
-=== verified pipeline ===
-records matched : 34/34
-field pass rate : 100.0%
-repair cycles   : 1
-runtime         : GnuCOBOL 3.2 · native
-functions       : 6 verified, 0 failed, 1 untested
-```
-
-Live evaluation across all three bundled samples (`gemini-3.5-flash-lite`, fair I/O contract baseline vs verified pipeline):
-
-| Sample | Baseline | Verified | Repairs | Runtime |
-| --- | --- | --- | --- | --- |
-| `interest_tax` | `0/34` (`45.0%`) | `32/34` (`99.4%`) | 3 | `GnuCOBOL 3.2 · native` |
-| `payroll` | `11/16` (`93.8%`) | `13/16` (`96.5%`) | 3 | `GnuCOBOL 3.2 · native` |
-| `loan_schedule` | `17/17` (`100.0%`) | `17/17` (`100.0%`) | 1 | `GnuCOBOL 3.2 · native` |
+| Sample | Baseline Records | Baseline Field Pass Rate | Verified Records | Verified Field Pass Rate | Repairs | Runtime |
+| --- | --- | --- | --- | --- | --- | --- |
+| `interest_tax` | `0/34 records` | `45.0%` | `34/34 records` | `100.0%` | 1 | `GnuCOBOL 3.2 · native` |
+| `payroll` | `11/16 records` | `93.8%` | `16/16 records` | `100.0%` | 1 | `GnuCOBOL 3.2 · native` |
+| `loan_schedule` | `17/17 records` | `100.0%` | `17/17 records` | `100.0%` | 2 | `GnuCOBOL 3.2 · native` |
 
 Every run writes `runs/<run_id>/`:
 
@@ -202,10 +188,7 @@ tests/               pipeline, artifacts, rounding and gate tests
 
 ## Known limits
 
-- Offline fixture mode is intentionally restricted to the bundled synthetic sample.
+- **Live vs. cached/fixture replay**: Evaluation runs in [docs/eval_results.md](docs/eval_results.md) use live Gemini (`gemini-3.5-flash-lite`) + native GnuCOBOL (`cobc 3.2.0`), with repeated identical prompts replayed from `cache/gemini_cache.json` (`origin: gemini-live`, `cache_hit: true`). When `GEMINI_API_KEY` is unset, `offline-fixture` mode replays pre-seeded responses for `interest_tax` only and refuses custom uploads.
 - Human review is a prototype gate, not an identity-backed approval system.
-- The baseline and verified prompts are calibration fixtures, not a benchmark across
-  many programs. The logged hashes, prompts and attempts are there so the comparison is
-  reproducible.
-- The fallback oracle is a demo safety net, not a substitute for executing COBOL. The UI
-  labels it and refuses custom modules without a real compiler.
+- The baseline and verified prompts are calibration fixtures across three synthetic COBOL modules, not a broad industry benchmark. Logged hashes, prompts, responses, and attempts in `eval/runs.jsonl` make every comparison reproducible.
+- The fallback oracle is a demo safety net, not a substitute for executing COBOL. The UI labels it and refuses custom modules without a real compiler.

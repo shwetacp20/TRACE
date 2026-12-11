@@ -214,19 +214,48 @@ class GeminiService:
         is_sample: bool,
         attempt: int,
     ) -> dict:
-        compact = [
-            {
-                "record": item.get("index"),
-                "input_id": item.get("input_id"),
-                "field": item.get("field"),
-                "cobol": item.get("cobol_display"),
-                "python": item.get("python_display"),
-                "function": item.get("function"),
-                "raw_cobol": item.get("cobol_raw"),
-                "raw_python": item.get("python_raw"),
-            }
-            for item in mismatches[:24]
-        ]
+        rule_by_id = {
+            r.get("id"): r
+            for r in (rules or {}).get("rules", [])
+            if isinstance(r, dict) and r.get("id")
+        }
+        compact = []
+        for item in mismatches[:24]:
+            rule = rule_by_id.get(item.get("rule_id"), {})
+            raw_cobol = str(item.get("cobol_raw", ""))
+            raw_python = str(item.get("python_raw", ""))
+            pic = str(item.get("pic", ""))
+            cobol_disp = str(item.get("cobol_display", ""))
+            py_disp = str(item.get("python_display", ""))
+            if raw_cobol.endswith("p") and raw_python.endswith("0"):
+                diagnosis = "Signed zero overpunch mismatch: COBOL MOVE preserves negative-zero trailing overpunch ('p'); preserve raw signed bytes or negative-zero sign."
+            elif cobol_disp.strip("0.") and not py_disp.strip("0."):
+                diagnosis = "Error-row intermediate value mismatch: COBOL computes and retains this field before rejecting the record; do not zero it on ER rows."
+            elif "9(" in pic and len(raw_cobol) == len(raw_python) and cobol_disp != py_disp:
+                diagnosis = (
+                    f"Fixed-point arithmetic/PIC truncation mismatch on PIC {pic}: "
+                    "check non-ROUNDED truncation (ROUND_DOWN) vs ROUNDED (ROUND_HALF_UP), and truncate intermediate WS-* variables to their PIC width before downstream COMPUTE."
+                )
+            else:
+                diagnosis = "Exact field value mismatch against COBOL oracle."
+            compact.append(
+                {
+                    "record": item.get("index"),
+                    "input_id": item.get("input_id"),
+                    "field": item.get("field"),
+                    "pic": pic,
+                    "cobol": cobol_disp,
+                    "python": py_disp,
+                    "function": item.get("function"),
+                    "rule_id": item.get("rule_id") or rule.get("id", ""),
+                    "rule_title": rule.get("title", ""),
+                    "rule_cobol_lines": rule.get("cobol_lines", []),
+                    "rule_description": rule.get("description", ""),
+                    "raw_cobol": raw_cobol,
+                    "raw_python": raw_python,
+                    "diagnosis": diagnosis,
+                }
+            )
         prompt = self._repair_prompt(cobol, current_code, compact, rules)
         fixture = {
             "module_code": self.fixture_translation,
