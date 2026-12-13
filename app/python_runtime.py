@@ -12,20 +12,41 @@ from .config import settings
 
 HARNESS = r'''
 import importlib.util
+import json
 import os
 import sys
 
-module_path, input_path, output_path = sys.argv[1:4]
+module_path, input_path, output_path, coverage_path = sys.argv[1:5]
 spec = importlib.util.spec_from_file_location("verified_translation", module_path)
 module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
 
-with open(input_path, "r", encoding="utf-8", newline="") as handle:
-    text = handle.read()
-if hasattr(module, "process_text"):
-    outputs = module.process_text(text)
-else:
-    outputs = [module.process_record(line) for line in text.splitlines()]
+executed_lines = set()
+
+
+def trace_module(frame, event, arg):
+    if (
+        event == "line"
+        and frame.f_code.co_name != "<module>"
+        and os.path.abspath(frame.f_code.co_filename) == os.path.abspath(module_path)
+    ):
+        executed_lines.add(frame.f_lineno)
+    return trace_module
+
+
+try:
+    sys.settrace(trace_module)
+    spec.loader.exec_module(module)
+    with open(input_path, "r", encoding="utf-8", newline="") as handle:
+        text = handle.read()
+    if hasattr(module, "process_text"):
+        outputs = module.process_text(text)
+    else:
+        outputs = [module.process_record(line) for line in text.splitlines()]
+finally:
+    sys.settrace(None)
+    with open(coverage_path, "w", encoding="utf-8") as handle:
+        json.dump(sorted(executed_lines), handle)
+
 with open(output_path, "w", encoding="utf-8", newline="") as handle:
     handle.write("\n".join(str(line) for line in outputs))
     if outputs:
@@ -78,6 +99,7 @@ def run_python_module(module_code: str, input_text: str, workdir: Path, label: s
     module_path = workdir / f"{label}.py"
     input_path = workdir / f"{label}_input.dat"
     output_path = workdir / f"{label}_output.dat"
+    coverage_path = workdir / f"{label}_coverage.json"
     harness_path = workdir / f"{label}_harness.py"
     module_path.write_text(module_code, encoding="utf-8")
     input_path.write_text(input_text, encoding="utf-8", newline="")
@@ -85,7 +107,15 @@ def run_python_module(module_code: str, input_text: str, workdir: Path, label: s
     started = time.perf_counter()
     try:
         completed = subprocess.run(
-            [sys.executable, "-I", str(harness_path), str(module_path), str(input_path), str(output_path)],
+            [
+                sys.executable,
+                "-I",
+                str(harness_path),
+                str(module_path),
+                str(input_path),
+                str(output_path),
+                str(coverage_path),
+            ],
             cwd=str(workdir),
             capture_output=True,
             text=True,
@@ -103,12 +133,14 @@ def run_python_module(module_code: str, input_text: str, workdir: Path, label: s
             "stdout": (exc.stdout or ""),
             "stderr": f"Python execution timed out after {settings.python_timeout}s",
             "output_text": "",
+            "executed_lines": [],
             "duration_ms": round((time.perf_counter() - started) * 1000),
             "module_path": str(module_path),
             "output_path": None,
         }
     duration = round((time.perf_counter() - started) * 1000)
     output_text = output_path.read_text(encoding="utf-8") if output_path.exists() else ""
+    executed_lines = json.loads(coverage_path.read_text(encoding="utf-8")) if coverage_path.exists() else []
     expected_lines = len(input_text.splitlines())
     actual_lines = len(output_text.splitlines())
     ok = completed.returncode == 0 and actual_lines == expected_lines
@@ -124,6 +156,7 @@ def run_python_module(module_code: str, input_text: str, workdir: Path, label: s
         "stderr": completed.stderr[-4000:],
         "error": error,
         "output_text": output_text,
+        "executed_lines": executed_lines,
         "duration_ms": duration,
         "module_path": str(module_path),
         "output_path": str(output_path) if output_path.exists() else None,

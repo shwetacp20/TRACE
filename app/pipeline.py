@@ -191,6 +191,7 @@ def _run_and_compare(
                 "rule_id": "",
             },
         )
+        comparison["executed_lines"] = result.get("executed_lines", [])
         return result, comparison, {"module_file": filename, **{k: v for k, v in result.items() if k != "output_text"}}
     comparison = compare_outputs(
         cobol_text,
@@ -200,6 +201,7 @@ def _run_and_compare(
         functions,
         rules,
     )
+    comparison["executed_lines"] = result["executed_lines"]
     store.write_artifact(run_id, f"python_output_{label}.txt", result["output_text"])
     return result, comparison, {"module_file": filename, **{k: v for k, v in result.items() if k != "output_text"}}
 
@@ -725,6 +727,7 @@ def apply_review(run_id: str, action: str, function_name: str | None, edited_cod
             functions,
             {"rules": state["rules"]},
         )
+        comparison["executed_lines"] = result["executed_lines"]
         state["translation"]["module_code"] = updated
         state["translation"]["decimal_check"] = inspection
         state["comparison"] = comparison

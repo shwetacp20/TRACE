@@ -143,6 +143,7 @@ def build_verdicts(
     test_cases: list[dict],
     previous_reviews: dict | None = None,
     repair_cycles: int = 0,
+    executed_lines: list[int] | None = None,
 ) -> tuple[list[dict], dict]:
     reviews = previous_reviews or {}
     mismatches = comparison.get("mismatches", [])
@@ -154,9 +155,49 @@ def build_verdicts(
             f"rec {item['index']} ({item.get('input_id', '')}): expected {item.get('cobol_display')}, got {item.get('python_display')}",
         )
 
+    executed_line_set = set(executed_lines if executed_lines is not None else comparison.get("executed_lines", []))
+    has_mismatches = bool(mismatches)
     verdicts = []
     for function in functions:
         name = function["name"]
+        output_fields = function.get("output_fields", [])
+        if not output_fields:
+            function_lines = function.get("python_lines", [])
+            if len(function_lines) == 2:
+                function_lines = range(function_lines[0], function_lines[1] + 1)
+            elif not function_lines:
+                start = function.get("start")
+                end = function.get("end", start)
+                function_lines = range(start, end + 1) if start is not None and end is not None else []
+            function_lines_executed = any(line in executed_line_set for line in function_lines)
+            if not function_lines_executed:
+                verdict = "Untested"
+                coverage_count = 0
+                reason = "No executed lines from this function were observed."
+            elif has_mismatches:
+                verdict = "Failed"
+                coverage_count = len(test_cases)
+                failed_fields = sorted(mismatch_fields)
+                diffs = "; ".join(mismatch_diffs[f] for f in failed_fields if f in mismatch_diffs)
+                prefix = f"Failed (Unresolved after {repair_cycles} repairs)" if repair_cycles > 0 else "Mismatched field(s)"
+                reason = f"{prefix}: {', '.join(failed_fields)} ({diffs})" if diffs else f"{prefix}: {', '.join(failed_fields)}"
+            else:
+                verdict = "Verified"
+                coverage_count = len(test_cases)
+                reason = "All records match COBOL and lines from this function were executed."
+            review = reviews.get(name, {"status": "pending", "notes": "", "reviewer": "", "edited": False})
+            verdicts.append(
+                {
+                    **function,
+                    "verdict": verdict,
+                    "reason": reason,
+                    "records_covered": coverage_count,
+                    "records_total": len(test_cases),
+                    "review": review,
+                }
+            )
+            continue
+
         raw_fields = function.get("verdict_fields") or function.get("output_fields", [])
         verdict_fields = {_norm_field(f) for f in raw_fields} | {normalize_field_name(f) for f in raw_fields}
         if not verdict_fields:
